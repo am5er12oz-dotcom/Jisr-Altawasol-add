@@ -120,8 +120,11 @@ const Avatar = (() => {
     });
 
     // ضبط تلقائي: نقيس مكان الكتف والدقن في الأفاتار ونطابقهم مع الدقن والكتف في صورة الكاميرا
-    let fit = null;
-    if (A.AUTO_FIT && bones.Head) {
+    let fit = null, body = null;
+    if (A.BODY_SPACE) {
+      const sl = sides.Left.S, sr = sides.Right.S;
+      body = { cx: (sl.x + sr.x) / 2, sy: (sl.y + sr.y) / 2, w: Math.abs(sl.x - sr.x) };
+    } else if (A.AUTO_FIT && bones.Head) {
       const shoulderY = sides.Left.S.y;
       const chinY = bones.Head.getWorldPosition(v(0, 0, 0)).y - (A.CHIN_BELOW_HEAD || 0.04);
       const span = A.IMG_SHOULDER_Y - A.IMG_CHIN_Y;
@@ -130,7 +133,7 @@ const Avatar = (() => {
         fit = { oy: shoulderY, ay: A.IMG_SHOULDER_Y, ky, kx: ky * (A.SCALE[0] / A.SCALE[1]), ox: (sides.Left.S.x + sides.Right.S.x) / 2 };
       }
     }
-    return { sides, rest, prev, fit };
+    return { sides, rest, prev, fit, body };
   }
 
   function basis(a, b) {
@@ -157,8 +160,14 @@ const Avatar = (() => {
 
   function solveSide(s, L) {
     // 1) مكان الرسغ المطلوب
-    const F = rig && rig.fit;
-    const wrist = F
+    const F = rig && rig.fit, B = rig && rig.body;
+    const wrist = B
+      ? new T.Vector3(
+          B.cx + L[0][0] * B.w * A.X_GAIN,
+          B.sy - L[0][1] * B.w * A.Y_GAIN,
+          A.ORIGIN[2] + A.FRONT_Z
+        )
+      : F
       ? new T.Vector3(
           F.ox + (L[0][0] - A.ANCHOR[0]) * F.kx,
           F.oy - (L[0][1] - F.ay) * F.ky,

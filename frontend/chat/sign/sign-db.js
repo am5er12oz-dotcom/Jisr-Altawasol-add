@@ -141,8 +141,10 @@ const SignDB = (() => {
       }
       const clip = normalizeSign(raw);
       if (clip.frames.length < 2) throw new Error("empty clip");
+      const extra = Array.isArray(raw.samples) ? raw.samples.map(normalizeSign).filter((c) => c.frames.length >= 2) : [];
       s.clip = clip;
-      s.seq = buildSeq(resample(clip.frames, C.MATCH.RESAMPLE));
+      s.seqs = (extra.length ? extra : [clip]).map((c) => buildSeq(resample(c.frames, C.MATCH.RESAMPLE)));
+      s.seq = s.seqs[0];
       return clip;
     } catch (e) {
       s.failed = true;
@@ -236,6 +238,8 @@ const SignDB = (() => {
     return out;
   }
 
+  const DIM = 67; // 21 نقطة × 3 + حركة الرسغ (2) + مكان الرسغ على الجسم (2)
+
   function handScale(p) {
     return Math.max(0.02, Math.hypot(p[9][0] - p[0][0], p[9][1] - p[0][1]));
   }
@@ -256,12 +260,12 @@ const SignDB = (() => {
     });
     const seq = { vec: [], pres: [] };
     frames.forEach((f) => {
-      const v = new Float32Array(130), pr = [0, 0];
+      const v = new Float32Array(2 * DIM), pr = [0, 0];
       keys.forEach((k, si) => {
         const p = f[k];
         if (!p) return;
         pr[si] = 1;
-        const w = p[0], s = handScale(p), o = si * 65;
+        const w = p[0], s = handScale(p), o = si * DIM;
         for (let i = 0; i < 21; i++) {
           v[o + i * 3] = (p[i][0] - w[0]) / s;
           v[o + i * 3 + 1] = (p[i][1] - w[1]) / s;
@@ -269,6 +273,8 @@ const SignDB = (() => {
         }
         v[o + 63] = ((w[0] - ref[k][0]) / S[k]) * C.MATCH.TRAJ_WEIGHT;
         v[o + 64] = ((w[1] - ref[k][1]) / S[k]) * C.MATCH.TRAJ_WEIGHT;
+        v[o + 65] = w[0] * C.MATCH.ABS_WEIGHT;
+        v[o + 66] = w[1] * C.MATCH.ABS_WEIGHT;
       });
       seq.vec.push(v);
       seq.pres.push(pr);
@@ -282,9 +288,9 @@ const SignDB = (() => {
       const pa = A.pres[i][s], pb = B.pres[j][s];
       if (pa !== pb) { pen += C.MATCH.MISMATCH; continue; }
       if (!pa) continue;
-      const o = s * 65, va = A.vec[i], vb = B.vec[j];
-      for (let k = 0; k < 65; k++) { const d = va[o + k] - vb[o + k]; sum += d * d; }
-      cnt += 65;
+      const o = s * DIM, va = A.vec[i], vb = B.vec[j];
+      for (let k = 0; k < DIM; k++) { const d = va[o + k] - vb[o + k]; sum += d * d; }
+      cnt += DIM;
     }
     return (cnt ? Math.sqrt(sum / cnt) : 0) + pen;
   }
@@ -312,12 +318,14 @@ const SignDB = (() => {
   function match(frames, k = 3) {
     const res = resample(frames, C.MATCH.RESAMPLE);
     const seq = buildSeq(res);
-    // نسخة بإيد شمال/يمين متبدّلة: عشان ميبقاش فارق لو الكاميرا مقلوبة أو القاعدة متسجّلة بالعكس
-    const swapped = buildSeq(res.map((f) => ({ l: f.r, r: f.l })));
+    // نسخة معكوسة (إيد شمال/يمين متبدّلة + المحور الأفقي مقلوب): للشخص الأعسر
+    const mir = (h) => (h ? h.map((p) => [-p[0], p[1], p[2]]) : null);
+    const swapped = buildSeq(res.map((f) => ({ l: mir(f.r), r: mir(f.l) })));
     const out = [];
     signs.forEach((s) => {
       if (!s.seq) return;
-      const dist = Math.min(dtw(seq, s.seq), dtw(swapped, s.seq));
+      let dist = Infinity;
+      (s.seqs || [s.seq]).forEach((q) => { dist = Math.min(dist, dtw(seq, q), dtw(swapped, q)); });
       out.push({ sign: s, dist, conf: Math.exp(-dist / C.MATCH.TAU) });
     });
     out.sort((a, b) => a.dist - b.dist);

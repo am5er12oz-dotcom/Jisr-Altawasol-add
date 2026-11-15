@@ -129,3 +129,6 @@
   position: absolute; bottom: 62px; inset-inline: 12px; text-align: center; z-index: 2;
   font-size: 13px; font-weight: 800; color: var(--ink-soft);
 }
+
+/* الكاميرا من غير نقط: الإحداثيات بتتاخد في الخلفية */
+#camOverlay { display: none !important; }

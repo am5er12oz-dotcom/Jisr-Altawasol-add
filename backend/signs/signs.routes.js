@@ -67,20 +67,69 @@ function docsOf(raw) {
   return [];
 }
 
+
+const HAND_UNIT = 0.26;      // طول الكف (الرسغ -> المفصل الأوسط) بوحدة عرض الكتفين
+const MAX_PLAY_MS = 4000;    // أطول مدة تشغيل للأفاتار لإشارة واحدة
+
+const r3 = (n) => Math.round(n * 1000) / 1000;
+
+// عيّنة من الملف  ->  { fps, frames: [{ l, r }] }
+// كل نقطة بتبقى بالنسبة للكتفين (الكتف الأيسر والأيمن على بُعد 1)، والمحور y لتحت
+function convertSample(sm) {
+  const src = Array.isArray(sm && sm.frames) ? sm.frames : [];
+  const frames = src.map((f) => {
+    const out = { l: null, r: null };
+    const hands = Array.isArray(f && f.hands) ? f.hands : [];
+    const pose = Array.isArray(f && f.pose) ? f.pose : [];
+    hands.forEach((h) => {
+      if (!h || !Array.isArray(h.p) || h.p.length !== 21) return;
+      let key = String(h.label || "").toLowerCase().indexOf("left") >= 0 ? "l" : "r";
+      if (out[key]) key = key === "l" ? "r" : "l";
+      const w = pose[key === "r" ? 6 : 5];
+      if (!w) return;
+      out[key] = h.p.map((q) => [r3(w[0] + q[0] * HAND_UNIT), r3(w[1] + q[1] * HAND_UNIT), r3(q[2] * HAND_UNIT)]);
+    });
+    return out;
+  });
+  // فجوات قصيرة في النص (الإيد اختفت فريم أو اتنين): نملاها بالتدريج
+  ["l", "r"].forEach((k) => {
+    let last = -1;
+    for (let i = 0; i < frames.length; i++) {
+      if (!frames[i][k]) continue;
+      if (last >= 0 && i - last > 1 && i - last <= 4) {
+        for (let j = last + 1; j < i; j++) {
+          const t = (j - last) / (i - last), a = frames[last][k], b = frames[i][k];
+          frames[j][k] = a.map((p, n) => [r3(p[0] + (b[n][0] - p[0]) * t), r3(p[1] + (b[n][1] - p[1]) * t), r3(p[2] + (b[n][2] - p[2]) * t)]);
+        }
+      }
+      last = i;
+    }
+  });
+  const dur = Math.min(Number(sm && sm.duration) || 0, MAX_PLAY_MS) || (frames.length / 30) * 1000;
+  const fps = frames.length > 1 ? Math.max(1, ((frames.length - 1) / dur) * 1000) : 30;
+  return { fps: Math.round(fps * 100) / 100, frames };
+}
+const handFrames = (c) => c.frames.filter((f) => f.l || f.r).length;
+
+// أفضل عيّنة للأفاتار: أكتر فريمات فيها إيد
+function bestSample(list) {
+  return list.slice().sort((a, b) => handFrames(b) - handFrames(a) || b.frames.length - a.frames.length)[0];
+}
+
 let cache = { stamp: null, items: [], report: [] };
 
 function loadFolder() {
   let files = [];
   try {
     files = fs.readdirSync(JSON_DIR).filter((f) => /\.(json|jsonl|ndjson)$/i.test(f) && f.toLowerCase() !== "index.json");
-  } catch (e) { return { items: [], report: [{ file: "(الفولدر)", note: "فولدر frontend/json مش موجود" }] }; }
+  } catch (e) { return { items: [], empty: [], report: [{ file: "(الفولدر)", note: "فولدر frontend/json مش موجود" }] }; }
 
   const stamp = files.map((f) => {
     try { const s = fs.statSync(path.join(JSON_DIR, f)); return f + ":" + s.mtimeMs + ":" + s.size; } catch (e) { return f; }
   }).join("|");
   if (stamp === cache.stamp) return cache;
 
-  const items = [], report = [];
+  const items = [], report = [], empty = [];
   files.forEach((f) => {
     let raw;
     try { raw = parseText(fs.readFileSync(path.join(JSON_DIR, f), "utf8")); }
@@ -90,16 +139,25 @@ function loadFolder() {
     let ok = 0;
     docs.forEach((d, i) => {
       if (!d || typeof d !== "object") return;
+      const word0 = guessWord(d) || path.basename(f).replace(/\.[^.]+$/, "").trim();
+      if (Array.isArray(d.samples)) {
+        const samples = d.samples.map(convertSample).filter((c) => handFrames(c) >= 2);
+        if (!samples.length) { empty.push(word0); return; }
+        const best = bestSample(samples);
+        items.push({ id: encodeURIComponent(f) + "~" + i, word: word0, aliases: asList(pick(d, ALIAS_KEYS)), fps: best.fps, frames: best.frames, samples });
+        ok++;
+        return;
+      }
       const frames = guessFrames(d);
       if (!frames) return;
-      const word = guessWord(d) || path.basename(f).replace(/\.[^.]+$/, "").trim();
+      const word = word0;
       if (!word) return;
       items.push({ id: encodeURIComponent(f) + "~" + i, word, aliases: asList(pick(d, ALIAS_KEYS)), fps: d.fps || d.frameRate, frames });
       ok++;
     });
     report.push({ file: f, signs: ok, note: ok ? "تمام" : "ملقيتش إحداثيات (frames) في الملف — الحقول الموجودة: " + (docs[0] && typeof docs[0] === "object" ? Object.keys(docs[0]).slice(0, 12).join(", ") : "؟") });
   });
-  cache = { stamp, items, report };
+  cache = { stamp, items, report, empty };
   return cache;
 }
 
@@ -111,15 +169,15 @@ router.get("/", (req, res) => {
 
 router.get("/status", (req, res) => {
   res.set("Cache-Control", "no-cache");
-  const { items, report } = loadFolder();
-  res.json({ folder: "frontend/json", totalSigns: items.length, words: items.slice(0, 200).map((s) => s.word), files: report });
+  const { items, report, empty } = loadFolder();
+  res.json({ folder: "frontend/json", totalSigns: items.length, words: items.slice(0, 200).map((s) => s.word + (s.samples ? " (" + s.samples.length + ")" : "")), withoutSamples: empty, files: report });
 });
 
 router.get("/:id", (req, res) => {
   res.set("Cache-Control", "no-cache");
   const s = loadFolder().items.find((x) => x.id === req.params.id);
   if (!s) return res.status(404).json({ message: "غير موجود" });
-  res.json({ fps: s.fps, frames: s.frames });
+  res.json({ fps: s.fps, frames: s.frames, samples: s.samples });
 });
 
 module.exports = router;

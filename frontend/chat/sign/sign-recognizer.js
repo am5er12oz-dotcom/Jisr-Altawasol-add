@@ -7,37 +7,68 @@ const SignRecognizer = (() => {
   let landmarker = null, loading = null, stream = null;
   let finishFn = null, cancelled = false;
 
-  // تحميل ميديا بايب (مرة واحدة)
+  // تحميل ميديا بايب (مرة واحدة): الإيدين + الجسم (الكتفين والدراعين والمناخير)
   function init() {
     if (landmarker) return Promise.resolve(landmarker);
     if (loading) return loading;
     loading = (async () => {
-      const { FilesetResolver, HandLandmarker } = await import(C.MEDIAPIPE.BUNDLE);
+      const { FilesetResolver, HandLandmarker, PoseLandmarker } = await import(C.MEDIAPIPE.BUNDLE);
       const fileset = await FilesetResolver.forVisionTasks(C.MEDIAPIPE.WASM);
-      const make = (delegate) =>
-        HandLandmarker.createFromOptions(fileset, {
-          baseOptions: { modelAssetPath: C.MEDIAPIPE.MODEL, delegate },
-          runningMode: "VIDEO",
-          numHands: 2,
-        });
-      try { landmarker = await make("GPU"); } catch (e) { landmarker = await make("CPU"); }
+      const make = (Cls, model, delegate, extra) =>
+        Cls.createFromOptions(fileset, { baseOptions: { modelAssetPath: model, delegate }, runningMode: "VIDEO", ...extra });
+      const build = async (Cls, model, extra) => {
+        try { return await make(Cls, model, "GPU", extra); } catch (e) { return await make(Cls, model, "CPU", extra); }
+      };
+      const hand = await build(HandLandmarker, C.MEDIAPIPE.MODEL, { numHands: 2 });
+      let pose = null;
+      try { pose = await build(PoseLandmarker, C.MEDIAPIPE.POSE_MODEL, { numPoses: 1 }); } catch (e) { pose = null; }
+      landmarker = { hand, pose };
       return landmarker;
     })().catch((e) => { loading = null; throw e; });
     return loading;
   }
 
-  // نتيجة ميديا بايب -> { l:[21 نقطة]|null, r:[...]|null }
-  function slotsFromResult(res) {
+  // ---------- الجسم: الكتفين + الرسغين (بالبكسل) ----------
+  const med = (a) => { const b = a.slice().sort((x, y) => x - y); return b[b.length >> 1]; };
+
+  function bodyFromPose(res, W, H) {
+    const lm = res && res.landmarks && res.landmarks[0];
+    if (!lm || !lm[11] || !lm[12]) return null;
+    if ((lm[11].visibility || 0) < 0.5 || (lm[12].visibility || 0) < 0.5) return null;
+    const l = [lm[11].x * W, lm[11].y * H], r = [lm[12].x * W, lm[12].y * H];
+    const sw = Math.hypot(l[0] - r[0], l[1] - r[1]);
+    if (sw < 20) return null;
+    const wr = (i) => (lm[i] && (lm[i].visibility || 0) >= 0.3 ? [lm[i].x * W, lm[i].y * H] : null);
+    return { cx: (l[0] + r[0]) / 2, cy: (l[1] + r[1]) / 2, sw, wl: wr(15), wr: wr(16) };
+  }
+
+  // نتيجة ميديا بايب -> { l, r } بالبكسل. الإيد بتتحدد شمال/يمين من مكانها على الجسم (مش من تسمية ميديا بايب)
+  function slotsFromResult(res, W, H, body) {
     const out = { l: null, r: null };
-    const hs = res.handedness || res.handednesses || [];
-    (res.landmarks || []).forEach((lm, i) => {
-      const c = hs[i] && hs[i][0];
-      const label = (c && (c.categoryName || c.displayName)) || "";
-      let k = label === "Left" ? "l" : "r";
-      if (out[k]) k = k === "l" ? "r" : "l";
-      out[k] = lm.map((p) => [p.x, p.y, p.z]);
+    const hands = (res.landmarks || []).map((lm) => ({ pts: lm.map((p) => [p.x * W, p.y * H, p.z * W]) }));
+    const cx = body ? body.cx : W / 2;
+    hands.forEach((h) => {
+      const w = h.pts[0];
+      let side;
+      if (body && (body.wl || body.wr)) {
+        const dl = body.wl ? Math.hypot(w[0] - body.wl[0], w[1] - body.wl[1]) : Infinity;
+        const dr = body.wr ? Math.hypot(w[0] - body.wr[0], w[1] - body.wr[1]) : Infinity;
+        side = dl < dr ? "l" : "r";
+      } else side = w[0] > cx ? "l" : "r";
+      h.side = side;
     });
+    if (hands.length === 2 && hands[0].side === hands[1].side) {
+      const [a, b] = hands[0].pts[0][0] > hands[1].pts[0][0] ? [hands[0], hands[1]] : [hands[1], hands[0]];
+      a.side = "l"; b.side = "r";
+    }
+    hands.forEach((h) => { out[h.side] = h.pts; });
     return out;
+  }
+
+  // بكسل -> وحدات الكتفين (الكتفين على بُعد 1، المحور y لتحت) — نفس وحدات الملف
+  function toBodySpace(seg, sh) {
+    const f = (p) => [(p[0] - sh.cx) / sh.sw, (p[1] - sh.cy) / sh.sw, p[2] / sh.sw];
+    return seg.map((fr) => ({ l: fr.l ? fr.l.map(f) : null, r: fr.r ? fr.r.map(f) : null }));
   }
 
   function wristMotion(a, b) {
@@ -56,20 +87,6 @@ const SignRecognizer = (() => {
       if (m < bestM) { bestM = m; best = i; }
     }
     return [...splitLong(seg.slice(0, best)), ...splitLong(seg.slice(best))];
-  }
-
-  function drawOverlay(ctx, cv, video, slots) {
-    if (cv.width !== video.videoWidth) { cv.width = video.videoWidth; cv.height = video.videoHeight; }
-    ctx.clearRect(0, 0, cv.width, cv.height);
-    ["l", "r"].forEach((k) => {
-      const p = slots[k];
-      if (!p) return;
-      ctx.strokeStyle = k === "l" ? "#E83E7D" : "#12997A";
-      ctx.lineWidth = 4; ctx.lineCap = "round";
-      C.HAND_BONES.forEach(([a, b]) => {
-        ctx.beginPath(); ctx.moveTo(p[a][0] * cv.width, p[a][1] * cv.height); ctx.lineTo(p[b][0] * cv.width, p[b][1] * cv.height); ctx.stroke();
-      });
-    });
   }
 
   // opts: { video, overlay, onStatus({state, idleLeft}), onWords(words) }
@@ -102,7 +119,8 @@ const SignRecognizer = (() => {
     }
 
     return new Promise((resolve) => {
-      const ctx = o.overlay.getContext("2d");
+      const bodies = [];
+      let poseTick = 0, curBody = null;
       const words = [];
       let seg = [], lastHand = 0, signed = false, running = true, lastVT = -1;
       const startedAt = performance.now();
@@ -131,7 +149,11 @@ const SignRecognizer = (() => {
           .catch(() => {})
           .then(() => {
             // ★ سطر الربط: إحداثيات الكاميرا -> المعنى من فولدر json
-            rawParts.forEach((part) => words.push({ ranked: SignDB.match(part), frames: part.length }));
+            const W = o.video.videoWidth || 640, H = o.video.videoHeight || 480;
+            const sh = bodies.length
+              ? { cx: med(bodies.map((b) => b.cx)), cy: med(bodies.map((b) => b.cy)), sw: med(bodies.map((b) => b.sw)) }
+              : { cx: W / 2, cy: H * 0.62, sw: W * 0.42 };
+            rawParts.forEach((part) => words.push({ ranked: SignDB.match(toBodySpace(part, sh)), frames: part.length }));
             resolve({ words, cancelled: false });
           });
       };
@@ -148,8 +170,14 @@ const SignRecognizer = (() => {
         const now = performance.now();
         if (o.video.readyState >= 2 && o.video.currentTime !== lastVT) {
           lastVT = o.video.currentTime;
-          const slots = slotsFromResult(lm.detectForVideo(o.video, now));
-          drawOverlay(ctx, o.overlay, o.video, slots);
+          const W = o.video.videoWidth || 640, H = o.video.videoHeight || 480;
+          if (lm.pose && poseTick++ % 3 === 0) {
+            try {
+              const b = bodyFromPose(lm.pose.detectForVideo(o.video, now), W, H);
+              if (b) { curBody = b; bodies.push(b); }
+            } catch (e) { /* الجسم اختياري */ }
+          }
+          const slots = slotsFromResult(lm.hand.detectForVideo(o.video, now), W, H, curBody);
           if (slots.l || slots.r) {
             seg.push(slots);
             lastHand = now;
