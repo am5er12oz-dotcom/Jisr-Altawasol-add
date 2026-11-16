@@ -39,16 +39,20 @@ app.get("/chat.html", page("chat/chat.html"));       // شاشة المحادث�
 app.get("/contact.html", page("chat/contact.html")); // معلومات جهة الاتصال
 app.get("/deaf-chat.html", page("chat/deaf-chat.html")); // شات الأصم (أفاتار + إشارة)
 
+// الإشارات في قاعدة البيانات، فمنع تحميل أي ملف من فولدر json
+app.use("/json", (req, res) => res.status(404).end());
+
 app.use(express.static(FRONT));
 
 const PORT = process.env.PORT || 3000;
 
 mongoose
   .connect(process.env.MONGO_URI)
-  .then((conn) => {
+  .then(async (conn) => {
     console.log("MongoDB connected ✅");
     console.log("Host:", conn.connection.host);
     console.log("Database:", conn.connection.name);
+    try { await require("./signs/seed").seedIfEmpty(); } catch (e) { console.error("[signs] seed:", e.message); }
     startCleanupJob(); // تنظيف الرسايل القديمة تلقائيًا
     app.listen(PORT, () =>
       console.log("Server running on http://localhost:" + PORT)

@@ -1,80 +1,82 @@
-// ============================================================
-//  SignRecognizer: الكاميرا + ميديا بايب + تقسيم الإشارات لكلمات
-//  بيستخدم SignDB.match عشان يحوّل الإحداثيات لمعنى.
-// ============================================================
+// الكاميرا + ميديا بايب (إيدين + جسم + وجه) + تقسيم الإشارات لكلمات.
+// الإحداثيات بتتاخد بنفس طريقة تسجيل الإشارات، والمقارنة بتتم على السيرفر من قاعدة البيانات.
 const SignRecognizer = (() => {
   const C = SIGN_CONFIG;
-  let landmarker = null, loading = null, stream = null;
+  const GAP_MS = 66;                      // لقطة كل 66 ملي ثانية
+  const KEEP = [0, 11, 12, 13, 14, 15, 16]; // الأنف، الكتفين، الكوعين، الرسغين
+  let models = null, loading = null, stream = null;
   let finishFn = null, cancelled = false;
 
-  // تحميل ميديا بايب (مرة واحدة): الإيدين + الجسم (الكتفين والدراعين والمناخير)
   function init() {
-    if (landmarker) return Promise.resolve(landmarker);
+    if (models) return Promise.resolve(models);
     if (loading) return loading;
     loading = (async () => {
-      const { FilesetResolver, HandLandmarker, PoseLandmarker } = await import(C.MEDIAPIPE.BUNDLE);
+      const { FilesetResolver, HandLandmarker, PoseLandmarker, FaceLandmarker } = await import(C.MEDIAPIPE.BUNDLE);
       const fileset = await FilesetResolver.forVisionTasks(C.MEDIAPIPE.WASM);
-      const make = (Cls, model, delegate, extra) =>
-        Cls.createFromOptions(fileset, { baseOptions: { modelAssetPath: model, delegate }, runningMode: "VIDEO", ...extra });
       const build = async (Cls, model, extra) => {
-        try { return await make(Cls, model, "GPU", extra); } catch (e) { return await make(Cls, model, "CPU", extra); }
+        const make = (delegate) =>
+          Cls.createFromOptions(fileset, { baseOptions: { modelAssetPath: model, delegate }, runningMode: "VIDEO", ...extra });
+        try { return await make("GPU"); } catch (e) { return await make("CPU"); }
       };
       const hand = await build(HandLandmarker, C.MEDIAPIPE.MODEL, { numHands: 2 });
-      let pose = null;
+      let pose = null, face = null;
       try { pose = await build(PoseLandmarker, C.MEDIAPIPE.POSE_MODEL, { numPoses: 1 }); } catch (e) { pose = null; }
-      landmarker = { hand, pose };
-      return landmarker;
+      try { face = await build(FaceLandmarker, C.MEDIAPIPE.FACE_MODEL, { numFaces: 1 }); } catch (e) { face = null; }
+      models = { hand, pose, face };
+      return models;
     })().catch((e) => { loading = null; throw e; });
     return loading;
   }
 
-  // ---------- الجسم: الكتفين + الرسغين (بالبكسل) ----------
-  const med = (a) => { const b = a.slice().sort((x, y) => x - y); return b[b.length >> 1]; };
+  const r3 = (v) => Math.round(v * 1000) / 1000;
+  const r4 = (v) => Math.round(v * 10000) / 10000;
 
-  function bodyFromPose(res, W, H) {
-    const lm = res && res.landmarks && res.landmarks[0];
-    if (!lm || !lm[11] || !lm[12]) return null;
-    if ((lm[11].visibility || 0) < 0.5 || (lm[12].visibility || 0) < 0.5) return null;
-    const l = [lm[11].x * W, lm[11].y * H], r = [lm[12].x * W, lm[12].y * H];
-    const sw = Math.hypot(l[0] - r[0], l[1] - r[1]);
-    if (sw < 20) return null;
-    const wr = (i) => (lm[i] && (lm[i].visibility || 0) >= 0.3 ? [lm[i].x * W, lm[i].y * H] : null);
-    return { cx: (l[0] + r[0]) / 2, cy: (l[1] + r[1]) / 2, sw, wl: wr(15), wr: wr(16) };
+  // الإيد: بالنسبة للرسغ ومقاسة بحجم الكف
+  function normHand(h, ar) {
+    const o = h[0], m = h[9];
+    let s = Math.hypot((m.x - o.x) * ar, m.y - o.y);
+    if (s < 0.0001) s = 1;
+    return h.map((q) => [r4(((q.x - o.x) * ar) / s), r4((q.y - o.y) / s), r4((q.z - o.z) / s)]);
   }
 
-  // نتيجة ميديا بايب -> { l, r } بالبكسل. الإيد بتتحدد شمال/يمين من مكانها على الجسم (مش من تسمية ميديا بايب)
-  function slotsFromResult(res, W, H, body) {
-    const out = { l: null, r: null };
-    const hands = (res.landmarks || []).map((lm) => ({ pts: lm.map((p) => [p.x * W, p.y * H, p.z * W]) }));
-    const cx = body ? body.cx : W / 2;
-    hands.forEach((h) => {
-      const w = h.pts[0];
-      let side;
-      if (body && (body.wl || body.wr)) {
-        const dl = body.wl ? Math.hypot(w[0] - body.wl[0], w[1] - body.wl[1]) : Infinity;
-        const dr = body.wr ? Math.hypot(w[0] - body.wr[0], w[1] - body.wr[1]) : Infinity;
-        side = dl < dr ? "l" : "r";
-      } else side = w[0] > cx ? "l" : "r";
-      h.side = side;
+  // الجسم: بالنسبة لنص الكتفين ومقاس بعرضهم
+  function poseSnapshot(res, ar) {
+    const L = res && res.landmarks && res.landmarks[0];
+    if (!L) return [];
+    const a = L[11], b = L[12];
+    const cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2, cz = (a.z + b.z) / 2;
+    const s = Math.hypot((a.x - b.x) * ar, a.y - b.y);
+    if (s < 0.02) return [];
+    return KEEP.map((i) => {
+      const q = L[i];
+      return [r4(((q.x - cx) * ar) / s), r4((q.y - cy) / s), r4((q.z - cz) / s), r4(q.visibility ? q.visibility : 0)];
     });
-    if (hands.length === 2 && hands[0].side === hands[1].side) {
-      const [a, b] = hands[0].pts[0][0] > hands[1].pts[0][0] ? [hands[0], hands[1]] : [hands[1], hands[0]];
-      a.side = "l"; b.side = "r";
-    }
-    hands.forEach((h) => { out[h.side] = h.pts; });
-    return out;
   }
 
-  // بكسل -> وحدات الكتفين (الكتفين على بُعد 1، المحور y لتحت) — نفس وحدات الملف
-  function toBodySpace(seg, sh) {
-    const f = (p) => [(p[0] - sh.cx) / sh.sw, (p[1] - sh.cy) / sh.sw, p[2] / sh.sw];
-    return seg.map((fr) => ({ l: fr.l ? fr.l.map(f) : null, r: fr.r ? fr.r.map(f) : null }));
+  // إطار الوجه: نص المسافة بين العينين
+  function faceFrame(L, ar) {
+    if (!L) return null;
+    const a = L[33], b = L[263];
+    const s = Math.hypot((a.x - b.x) * ar, a.y - b.y);
+    if (s < 0.01) return null;
+    return { ar, s, cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2 };
+  }
+
+  // نتيجة ميديا بايب -> [{label, p, rel, w}]
+  function handsSnapshot(res, F, ar) {
+    const hd = res.handedness || res.handednesses || [];
+    return (res.landmarks || []).map((h, i) => {
+      const o = { label: hd[i] && hd[i][0] ? hd[i][0].categoryName : "", p: normHand(h, ar), w: [h[0].x, h[0].y] };
+      if (F) {
+        o.rel = [0, 4, 8, 12, 16, 20].map((k) => [r3(((h[k].x - F.cx) * F.ar) / F.s), r3((h[k].y - F.cy) / F.s)]);
+      }
+      return o;
+    });
   }
 
   function wristMotion(a, b) {
-    let m = 0;
-    ["l", "r"].forEach((k) => { if (a[k] && b[k]) m += Math.hypot(a[k][0][0] - b[k][0][0], a[k][0][1] - b[k][0][1]); });
-    return m;
+    const x = a.hands[0], y = b.hands[0];
+    return x && y ? Math.hypot(x.w[0] - y.w[0], x.w[1] - y.w[1]) : 0;
   }
 
   // لو الإشارة طويلة قوي نقسمها عند أبطأ نقطة في النص
@@ -89,10 +91,9 @@ const SignRecognizer = (() => {
     return [...splitLong(seg.slice(0, best)), ...splitLong(seg.slice(best))];
   }
 
-  // opts: { video, overlay, onStatus({state, idleLeft}), onWords(words) }
+  // opts: { video, onStatus({state, idleLeft}), onWords(parts), beforeMatch }
   // بترجّع Promise بـ { words, cancelled } لما التسجيل يخلص
   async function start(o) {
-    // 1) نفتح الكاميرا الأول (عشان إذن الكاميرا يظهر فورًا ومتتعلّقش على تحميل ميديا بايب)
     if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       const err = new Error("insecure context");
       err.name = "InsecureContext";
@@ -107,9 +108,8 @@ const SignRecognizer = (() => {
     o.video.setAttribute("playsinline", "");
     try { await o.video.play(); } catch (e) { /* بيشتغل لما أول فريم يوصل */ }
 
-    // 2) بعدين نجهّز ميديا بايب (بيتحمّل من النت أول مرة)
-    let lm;
-    try { lm = await init(); }
+    let M;
+    try { M = await init(); }
     catch (e) {
       stream.getTracks().forEach((t) => t.stop());
       stream = null; o.video.srcObject = null;
@@ -119,14 +119,12 @@ const SignRecognizer = (() => {
     }
 
     return new Promise((resolve) => {
-      const bodies = [];
-      let poseTick = 0, curBody = null;
       const words = [];
-      let seg = [], lastHand = 0, signed = false, running = true, lastVT = -1;
+      let seg = [], lastHand = 0, signed = false, running = true, lastVT = -1, lastSaved = -1000;
+      let faceKeep = null;
       const startedAt = performance.now();
       cancelled = false;
 
-      // بنحفظ الإشارات الخام الأول، والمطابقة (إحداثيات -> معنى) بتتم لما التسجيل يخلص
       const rawParts = [];
       const closeSeg = () => {
         if (seg.length >= C.MIN_FRAMES) {
@@ -147,15 +145,17 @@ const SignRecognizer = (() => {
         if (cancelled) return resolve({ words: [], cancelled: true });
         Promise.resolve(o.beforeMatch ? o.beforeMatch() : null)
           .catch(() => {})
-          .then(() => {
-            // ★ سطر الربط: إحداثيات الكاميرا -> المعنى من فولدر json
-            const W = o.video.videoWidth || 640, H = o.video.videoHeight || 480;
-            const sh = bodies.length
-              ? { cx: med(bodies.map((b) => b.cx)), cy: med(bodies.map((b) => b.cy)), sw: med(bodies.map((b) => b.sw)) }
-              : { cx: W / 2, cy: H * 0.62, sw: W * 0.42 };
-            rawParts.forEach((part) => words.push({ ranked: SignDB.match(toBodySpace(part, sh)), frames: part.length }));
-            resolve({ words, cancelled: false });
-          });
+          .then(() =>
+            Promise.all(
+              rawParts.map(async (part) => {
+                const frames = part.map((f) => ({ t: f.t, hands: f.hands.map(({ w, ...h }) => h), pose: f.pose }));
+                let ranked = [];
+                try { ranked = await SignDB.recognize(frames); } catch (e) { if (C.DEBUG) console.warn("[Sign] recognize", e); }
+                return { ranked, frames: part.length };
+              })
+            )
+          )
+          .then((res) => resolve({ words: res, cancelled: false }));
       };
       finishFn = finish;
 
@@ -170,17 +170,24 @@ const SignRecognizer = (() => {
         const now = performance.now();
         if (o.video.readyState >= 2 && o.video.currentTime !== lastVT) {
           lastVT = o.video.currentTime;
-          const W = o.video.videoWidth || 640, H = o.video.videoHeight || 480;
-          if (lm.pose && poseTick++ % 3 === 0) {
-            try {
-              const b = bodyFromPose(lm.pose.detectForVideo(o.video, now), W, H);
-              if (b) { curBody = b; bodies.push(b); }
-            } catch (e) { /* الجسم اختياري */ }
-          }
-          const slots = slotsFromResult(lm.hand.detectForVideo(o.video, now), W, H, curBody);
-          if (slots.l || slots.r) {
-            seg.push(slots);
+          const ar = (o.video.videoWidth || 640) / (o.video.videoHeight || 480);
+          const hres = M.hand.detectForVideo(o.video, now);
+          const hasHands = !!(hres.landmarks && hres.landmarks.length);
+          if (hasHands) {
             lastHand = now;
+            if (now - lastSaved >= GAP_MS) {
+              lastSaved = now;
+              let poseRes = null, F = null;
+              try { if (M.pose) poseRes = M.pose.detectForVideo(o.video, now); } catch (e) { /* الجسم اختياري */ }
+              try {
+                if (M.face) {
+                  const fr = M.face.detectForVideo(o.video, now);
+                  if (fr.faceLandmarks && fr.faceLandmarks.length) faceKeep = { L: fr.faceLandmarks[0], time: now };
+                }
+              } catch (e) { /* الوجه اختياري */ }
+              if (faceKeep && now - faceKeep.time <= 700) F = faceFrame(faceKeep.L, ar);
+              seg.push({ t: Math.round(now - startedAt), hands: handsSnapshot(hres, F, ar), pose: poseSnapshot(poseRes, ar) });
+            }
             if (seg.length >= C.MIN_FRAMES) signed = true;
             if (o.onStatus) o.onStatus({ state: "signing" });
           } else {

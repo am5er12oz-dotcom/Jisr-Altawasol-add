@@ -27,7 +27,7 @@ const Avatar = (() => {
       console.warn("[Avatar] تعذّر تحميل الأفاتار ثلاثي الأبعاد:", e);
       const m = document.createElement("div");
       m.className = "avatar-msg";
-      m.textContent = "تعذّر تحميل الأفاتار — بنعرض رسم مؤقت";
+      m.textContent = "تعذّر تحميل الأفاتار — بنعرض رسم مؤقت (" + String((e && (e.message || e.name)) || e).slice(0, 80) + ")";
       box.appendChild(m);
     });
   }
@@ -242,7 +242,7 @@ const Avatar = (() => {
   function loop() {
     raf = requestAnimationFrame(loop);
     if (!rig || box.offsetWidth < 2 || box.offsetHeight < 2) return;
-    updateRig();
+    try { updateRig(); } catch (e) { if (!loop.warned) { loop.warned = true; console.error("[Avatar] updateRig", e); } }
     updateCamera();
     renderer.render(scene, camera);
   }
@@ -261,12 +261,14 @@ const Avatar = (() => {
     ctx.fillStyle = sun; ctx.strokeStyle = ink; ctx.lineWidth = 3;
     ctx.beginPath(); ctx.arc(W / 2, H * 0.24, Math.min(W, H) * 0.14, 0, 7); ctx.fill(); ctx.stroke();
     if (!frame) return;
+    const body = A.BODY_SPACE;
+    const sx = (v) => (body ? W / 2 + v * W * 0.3 : v * W), sy = (v) => (body ? H * 0.5 + v * W * 0.3 : v * H);
     ["l", "r"].forEach((k) => {
       const p = frame[k];
       if (!p) return;
       ctx.strokeStyle = ink; ctx.lineWidth = 4; ctx.lineCap = "round";
       C.HAND_BONES.forEach(([a, b]) => {
-        ctx.beginPath(); ctx.moveTo(p[a][0] * W, p[a][1] * H); ctx.lineTo(p[b][0] * W, p[b][1] * H); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(sx(p[a][0]), sy(p[a][1])); ctx.lineTo(sx(p[b][0]), sy(p[b][1])); ctx.stroke();
       });
     });
   }

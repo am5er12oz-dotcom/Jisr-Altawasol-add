@@ -2,17 +2,17 @@
 //  إعدادات لغة الإشارة (كل الأرقام اللي ممكن تحتاجي تظبطيها هنا)
 // ============================================================
 const SIGN_CONFIG = {
-  // ★ سطر الربط رقم 1: مكان الإشارات
-  // السيرفر بيقرأ فولدر  frontend/json  (ملفات الجيسون اللي نزّلتيها من قاعدة البيانات)
+  // ★ سطر الربط رقم 1: الإشارات من قاعدة البيانات (مونجو أطلس) عن طريق السيرفر
   SIGNS_INDEX_URL: "/api/signs",
-  // لو السيرفر مش شغّال/مفيش API: نقرأ الفهرس من الفولدر مباشرة
-  SIGNS_FALLBACK_URL: "/json/index.json",
+  // المقارنة بتتم على السيرفر
+  RECOGNIZE_URL: "/api/signs/recognize",
 
   // ميديا بايب (بيتحمّل من النت أول مرة بس)
   MEDIAPIPE: {
     BUNDLE: "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs",
     WASM: "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm",
     MODEL: "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
+    FACE_MODEL: "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
     POSE_MODEL: "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task",
   },
 

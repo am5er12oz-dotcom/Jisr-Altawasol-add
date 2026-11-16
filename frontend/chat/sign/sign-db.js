@@ -92,7 +92,7 @@ const SignDB = (() => {
       let raw, usedUrl = null;
       {
         // نجرّب الـ API الأول (بيقرأ فولدر json)، ولو فشل أو فاضي نجرّب الفهرس مباشرة
-        for (const u of [C.SIGNS_INDEX_URL, C.SIGNS_FALLBACK_URL].filter(Boolean)) {
+        for (const u of [C.SIGNS_INDEX_URL].filter(Boolean)) {
           try {
             const res = await fetch(u, { cache: "no-cache" });
             if (!res.ok) continue;
@@ -110,7 +110,6 @@ const SignDB = (() => {
       signs.forEach((s) => {
         s.url = s.file ? new URL(s.file, base).href : null;
         s.clip = null;
-        s.seq = null;
         s.phrases = [s.word, ...s.aliases].map(norm).filter(Boolean);
       });
       phraseMap = new Map();
@@ -141,10 +140,7 @@ const SignDB = (() => {
       }
       const clip = normalizeSign(raw);
       if (clip.frames.length < 2) throw new Error("empty clip");
-      const extra = Array.isArray(raw.samples) ? raw.samples.map(normalizeSign).filter((c) => c.frames.length >= 2) : [];
       s.clip = clip;
-      s.seqs = (extra.length ? extra : [clip]).map((c) => buildSeq(resample(c.frames, C.MATCH.RESAMPLE)));
-      s.seq = s.seqs[0];
       return clip;
     } catch (e) {
       s.failed = true;
@@ -229,112 +225,30 @@ const SignDB = (() => {
     return plan;
   }
 
-  // ---------- المطابقة: إحداثيات -> كلمة ----------
-  function resample(frames, N) {
-    const n = frames.length;
-    if (n === N) return frames;
-    const out = [];
-    for (let i = 0; i < N; i++) out.push(frames[Math.round((i * (n - 1)) / (N - 1))]);
+  // ---------- التعرّف: إحداثيات الكاميرا -> أقرب كلمات من قاعدة البيانات (المقارنة على السيرفر) ----------
+  async function recognize(frames, k = 3) {
+    const r = await fetch(C.RECOGNIZE_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ frames }),
+    });
+    if (!r.ok) throw new Error("recognize " + r.status);
+    const d = await r.json();
+    const top = (d.top || []).slice(0, k);
+    if (!top.length) return [];
+    const s1 = Math.max(top[0].score, 1e-6);
+    const conf1 = top.length > 1 ? Math.max(0.2, 1 - 0.5 * (s1 / Math.max(top[1].score, s1))) : 0.9;
+    const out = top
+      .map((t, i) => {
+        const sign = signs.find((x) => x.id === t.id) || signs.find((x) => x.word === t.meaning);
+        if (!sign) return null;
+        const conf = i === 0 ? conf1 : Math.max(0.2, conf1 * (s1 / Math.max(t.score, s1)) * 0.8);
+        return { sign, dist: t.score, conf, level: i === 0 && d.sure ? "sure" : "approx" };
+      })
+      .filter(Boolean);
+    if (C.DEBUG) console.log("[SignDB.recognize]", out.map((x) => `${x.sign.word} d=${x.dist} c=${x.conf.toFixed(2)} ${x.level}`));
     return out;
   }
 
-  const DIM = 67; // 21 نقطة × 3 + حركة الرسغ (2) + مكان الرسغ على الجسم (2)
-
-  function handScale(p) {
-    return Math.max(0.02, Math.hypot(p[9][0] - p[0][0], p[9][1] - p[0][1]));
-  }
-
-  // كل فريم -> 130 رقم (٢ إيد × (٢١ نقطة×٣ + مكان الرسغ)) + وجود الإيد
-  function buildSeq(frames) {
-    const keys = ["l", "r"];
-    const ref = { l: null, r: null }, scl = { l: [], r: [] };
-    frames.forEach((f) => keys.forEach((k) => {
-      if (!f[k]) return;
-      if (!ref[k]) ref[k] = f[k][0];
-      scl[k].push(handScale(f[k]));
-    }));
-    const S = {};
-    keys.forEach((k) => {
-      const a = scl[k].sort((x, y) => x - y);
-      S[k] = a.length ? a[a.length >> 1] : 1;
-    });
-    const seq = { vec: [], pres: [] };
-    frames.forEach((f) => {
-      const v = new Float32Array(2 * DIM), pr = [0, 0];
-      keys.forEach((k, si) => {
-        const p = f[k];
-        if (!p) return;
-        pr[si] = 1;
-        const w = p[0], s = handScale(p), o = si * DIM;
-        for (let i = 0; i < 21; i++) {
-          v[o + i * 3] = (p[i][0] - w[0]) / s;
-          v[o + i * 3 + 1] = (p[i][1] - w[1]) / s;
-          v[o + i * 3 + 2] = ((p[i][2] - w[2]) / s) * C.MATCH.Z_WEIGHT;
-        }
-        v[o + 63] = ((w[0] - ref[k][0]) / S[k]) * C.MATCH.TRAJ_WEIGHT;
-        v[o + 64] = ((w[1] - ref[k][1]) / S[k]) * C.MATCH.TRAJ_WEIGHT;
-        v[o + 65] = w[0] * C.MATCH.ABS_WEIGHT;
-        v[o + 66] = w[1] * C.MATCH.ABS_WEIGHT;
-      });
-      seq.vec.push(v);
-      seq.pres.push(pr);
-    });
-    return seq;
-  }
-
-  function frameDist(A, i, B, j) {
-    let sum = 0, cnt = 0, pen = 0;
-    for (let s = 0; s < 2; s++) {
-      const pa = A.pres[i][s], pb = B.pres[j][s];
-      if (pa !== pb) { pen += C.MATCH.MISMATCH; continue; }
-      if (!pa) continue;
-      const o = s * DIM, va = A.vec[i], vb = B.vec[j];
-      for (let k = 0; k < DIM; k++) { const d = va[o + k] - vb[o + k]; sum += d * d; }
-      cnt += DIM;
-    }
-    return (cnt ? Math.sqrt(sum / cnt) : 0) + pen;
-  }
-
-  function dtw(A, B) {
-    const n = A.vec.length, m = B.vec.length, band = C.MATCH.BAND, INF = 1e9;
-    let prev = new Float32Array(m + 1).fill(INF), cur = new Float32Array(m + 1);
-    prev[0] = 0;
-    for (let i = 1; i <= n; i++) {
-      cur.fill(INF);
-      const lo = Math.max(1, i - band), hi = Math.min(m, i + band);
-      for (let j = lo; j <= hi; j++) {
-        cur[j] = frameDist(A, i - 1, B, j - 1) + Math.min(prev[j], cur[j - 1], prev[j - 1]);
-      }
-      const t = prev; prev = cur; cur = t;
-    }
-    return (2 * prev[m]) / (n + m);
-  }
-
-  function levelOf(conf) {
-    return conf >= C.MATCH.SURE ? "sure" : conf >= C.MATCH.APPROX ? "approx" : "unknown";
-  }
-
-  // ★ سطر الربط رقم 3: frames (من الكاميرا) -> أقرب 3 كلمات من القاعدة
-  function match(frames, k = 3) {
-    const res = resample(frames, C.MATCH.RESAMPLE);
-    const seq = buildSeq(res);
-    // نسخة معكوسة (إيد شمال/يمين متبدّلة + المحور الأفقي مقلوب): للشخص الأعسر
-    const mir = (h) => (h ? h.map((p) => [-p[0], p[1], p[2]]) : null);
-    const swapped = buildSeq(res.map((f) => ({ l: mir(f.r), r: mir(f.l) })));
-    const out = [];
-    signs.forEach((s) => {
-      if (!s.seq) return;
-      let dist = Infinity;
-      (s.seqs || [s.seq]).forEach((q) => { dist = Math.min(dist, dtw(seq, q), dtw(swapped, q)); });
-      out.push({ sign: s, dist, conf: Math.exp(-dist / C.MATCH.TAU) });
-    });
-    out.sort((a, b) => a.dist - b.dist);
-    const top = out.slice(0, k).map((r) => ({ ...r, level: levelOf(r.conf) }));
-    // لو أول كلمتين قريبين جداً من بعض، مش "مؤكد"
-    if (top.length > 1 && top[0].level === "sure" && top[0].conf - top[1].conf < 0.1) top[0].level = "approx";
-    if (C.DEBUG) console.log("[SignDB.match]", top.map((r) => `${r.sign.word} d=${r.dist.toFixed(3)} c=${r.conf.toFixed(2)}`));
-    return top;
-  }
-
-  return { load, loadAll, prepare, planFromText, match, norm, levelOf, count: () => signs.length, readyCount: () => signs.filter((s) => s.clip).length };
+  return { load, loadAll, prepare, planFromText, recognize, norm, count: () => signs.length, readyCount: () => signs.filter((s) => s.clip).length };
 })();
