@@ -1,9 +1,7 @@
 // ============================================================
 //  Avatar: الأفاتار ثلاثي الأبعاد (Three.js) اللي بيعمل الإشارة
-//   - بيحمّل /avatar/avatar.glb
-//   - بيحرّك الدراع (IK) والإيد والصوابع من نقط ميديا بايب
-//   - تكبير/تصغير: setZoom(0..1)   (0 = كامل ، 1 = النص الفوقاني)
-//   - لو التحميل فشل بيرسم هيكل إيدين مؤقت بدل ما الصفحة تقف
+//   - تم إصلاح محاذاة الفضاء العالمي للكف (World Space Basis) لمنع التواء المعصم
+//   - تم ضبط محور العرض (Index -> Pinky) ليتطابق مع اليد اليمنى واليسرى
 // ============================================================
 const Avatar = (() => {
   const C = SIGN_CONFIG, A = C.AVATAR;
@@ -47,8 +45,6 @@ const Avatar = (() => {
     if (!rig) drawPlaceholder(target);
   }
 
-  // ---------- المكان اللي الأفاتار بيتحرّك منه ----------
-  // frame = { l: [21 نقطة [x,y,z]] | null, r: [...] | null }
   function applyFrameToModel(frame) {
     target = frame;
     if (!rig) drawPlaceholder(frame);
@@ -107,19 +103,28 @@ const Avatar = (() => {
         chain.slice(0, 3).forEach(keep);
         return { chain, start };
       });
-      const p = (b) => b.getWorldPosition(v(0, 0, 0));
-      const S = p(arm), E = p(fore), Wr = p(hand);
+
+      const wp = (b) => b.getWorldPosition(v(0, 0, 0));
+      const S = wp(arm), E = wp(fore), Wr = wp(hand);
       const idx = need(`${side}HandIndex1`), mid = need(`${side}HandMiddle1`), pin = need(`${side}HandPinky1`);
-      const dirRest = mid.position.clone();
-      const sideRest = pin.position.clone().sub(idx.position);
+
+      // حساب اتجاه الكف في وضع الراحة (World Space) بدقة
+      const wIdx = wp(idx), wMid = wp(mid), wPin = wp(pin);
+      const dirRestWorld = wMid.clone().sub(Wr);
+      const sideRestWorld = wPin.clone().sub(wIdx);
+
+      // حفظ التدوير العالمي الأصلي لعظمة اليد (Rest World Quaternion)
+      const handRestWorldQuat = hand.getWorldQuaternion(new T.Quaternion());
+
       sides[side] = {
+        side,
         arm, fore, hand, fingers, S, L1: S.distanceTo(E), L2: E.distanceTo(Wr),
-        pole: v(0.5 * sgn, -1, -0.35),
-        restBasis: basis(dirRest, sideRest),
+        pole: v(0.45 * sgn, -0.8, -0.4),
+        restBasisWorld: basis(dirRestWorld, sideRestWorld),
+        handRestWorldQuat,
       };
     });
 
-    // ضبط تلقائي: نقيس مكان الكتف والدقن في الأفاتار ونطابقهم مع الدقن والكتف في صورة الكاميرا
     let fit = null, body = null;
     if (A.BODY_SPACE) {
       const sl = sides.Left.S, sr = sides.Right.S;
@@ -138,12 +143,11 @@ const Avatar = (() => {
 
   function basis(a, b) {
     const e1 = a.clone().normalize();
-    const e3 = new T.Vector3().crossVectors(a, b).normalize();
-    const e2 = new T.Vector3().crossVectors(e3, e1);
+    const e3 = new T.Vector3().crossVectors(e1, b).normalize();
+    const e2 = new T.Vector3().crossVectors(e3, e1).normalize();
     return new T.Matrix4().makeBasis(e1, e2, e3);
   }
 
-  // نخلّي عظمة "bone" تشاور ناحية "dir" (في العالم) من غير ما نلفّها حوالين نفسها
   const _p0 = () => new T.Vector3();
   function aim(bone, child, dir) {
     const p0 = bone.getWorldPosition(_p0()), p1 = child.getWorldPosition(_p0());
@@ -156,7 +160,12 @@ const Avatar = (() => {
     bone.updateMatrixWorld(true);
   }
 
-  const lmVec = (a, b) => new T.Vector3((b[0] - a[0]) * A.SCALE[0], -(b[1] - a[1]) * A.SCALE[1], -(b[2] - a[2]) * A.SCALE[2]);
+  // تحويل متجه من إحداثيات MediaPipe إلى إحداثيات Three.js
+  const lmVec = (a, b) => new T.Vector3(
+    (b[0] - a[0]) * A.SCALE[0],
+    -(b[1] - a[1]) * A.SCALE[1],
+    -(b[2] - a[2]) * A.SCALE[2]
+  );
 
   function solveSide(s, L) {
     // 1) مكان الرسغ المطلوب
@@ -170,7 +179,7 @@ const Avatar = (() => {
       : F
       ? new T.Vector3(
           F.ox + (L[0][0] - A.ANCHOR[0]) * F.kx,
-          F.oy - (L[0][1] - F.ay) * F.ky,
+          F.oy - (L[0][1] - A.ay) * F.ky,
           A.ORIGIN[2] + A.FRONT_Z
         )
       : new T.Vector3(
@@ -178,6 +187,7 @@ const Avatar = (() => {
           A.ORIGIN[1] - (L[0][1] - A.ANCHOR[1]) * A.SCALE[1],
           A.ORIGIN[2] + A.FRONT_Z
         );
+
     // 2) IK للدراع (كتف-كوع-رسغ)
     const dv = wrist.clone().sub(s.S);
     let d = dv.length();
@@ -193,13 +203,19 @@ const Avatar = (() => {
     const reach = s.S.clone().add(dv);
     aim(s.fore, s.hand, reach.sub(s.fore.getWorldPosition(_p0())));
 
-    // 3) اتجاه الكف
-    const dirT = lmVec(L[0], L[9]), sideT = lmVec(L[5], L[17]);
+    // 3) اتجاه الكف (World-to-World Delta Rotation) لمنع التواء المعصم
+    const dirT = lmVec(L[0], L[9]);     // من الرسغ لقاعدة الوسطى
+    const sideT = lmVec(L[5], L[17]);   // من قاعدة السبابة لقاعدة الخنصر
     if (new T.Vector3().crossVectors(dirT, sideT).lengthSq() > 1e-10) {
-      const R = basis(dirT, sideT).multiply(s.restBasis.clone().transpose());
-      const q = new T.Quaternion().setFromRotationMatrix(R);
-      const pq = s.hand.parent.getWorldQuaternion(new T.Quaternion()).invert();
-      s.hand.quaternion.copy(pq.multiply(q));
+      const targetBasisWorld = basis(dirT, sideT);
+      // مصفوفة التحويل من وضع الراحة العالمي إلى الوضع المستهدف العالمي
+      const deltaMat = targetBasisWorld.multiply(s.restBasisWorld.clone().transpose());
+      const deltaQuat = new T.Quaternion().setFromRotationMatrix(deltaMat);
+
+      // تطبيق التغيير على الدوران العالمي الأصلي لليد، ثم تحويله لمحلي بالنسبة للساعد
+      const targetWorldQuat = deltaQuat.multiply(s.handRestWorldQuat);
+      const parentWorldQuatInv = s.hand.parent.getWorldQuaternion(new T.Quaternion()).invert();
+      s.hand.quaternion.copy(parentWorldQuatInv.multiply(targetWorldQuat));
       s.hand.updateMatrixWorld(true);
     }
 
@@ -214,13 +230,13 @@ const Avatar = (() => {
 
   function updateRig() {
     const { sides, rest, prev } = rig;
-    rest.forEach((q, b) => b.quaternion.copy(q));       // نرجع للوضع الأصلي
+    rest.forEach((q, b) => b.quaternion.copy(q));
     sides.Left.arm.parent.updateMatrixWorld(true);
     const slotL = A.SLOT_L_TO === "Left" ? "Left" : "Right";
     const slotR = slotL === "Left" ? "Right" : "Left";
     if (target && target.l) solveSide(sides[slotL], target.l);
     if (target && target.r) solveSide(sides[slotR], target.r);
-    // نعومة
+
     prev.forEach((pq, b) => {
       pq.slerp(b.quaternion, A.SMOOTH);
       b.quaternion.copy(pq);
@@ -229,11 +245,10 @@ const Avatar = (() => {
     sides.Right.arm.updateMatrixWorld(true);
   }
 
-  // ---------- الكاميرا والتكبير ----------
   function updateCamera() {
     zoomCur += (zoom - zoomCur) * 0.18;
-    const Hv = 2.15 + (1.05 - 2.15) * zoomCur;    // الارتفاع اللي بيظهر بالمتر
-    const cy = 0.95 + (1.36 - 0.95) * zoomCur;    // مركز الكادر
+    const Hv = 2.15 + (1.05 - 2.15) * zoomCur;
+    const cy = 0.95 + (1.36 - 0.95) * zoomCur;
     const dist = Hv / 2 / Math.tan((camera.fov * Math.PI) / 360);
     camera.position.set(0, cy, dist);
     camera.lookAt(0, cy, 0);
@@ -250,7 +265,6 @@ const Avatar = (() => {
   function setZoom(z) { zoom = Math.max(0, Math.min(1, z)); }
   function getZoom() { return zoom; }
 
-  // ======================= رسم مؤقت (لو الأفاتار مش متحمّل) =======================
   function css(v) { return getComputedStyle(document.documentElement).getPropertyValue(v).trim() || "#22305F"; }
   function drawPlaceholder(frame) {
     if (!ctx) return;
@@ -275,7 +289,6 @@ const Avatar = (() => {
 
   function reset() { applyFrameToModel(null); }
 
-  // ======================= التشغيل =======================
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   function lerpHand(a, b, f) {
     return a.map((p, i) => [p[0] + (b[i][0] - p[0]) * f, p[1] + (b[i][1] - p[1]) * f, p[2] + (b[i][2] - p[2]) * f]);
@@ -287,7 +300,6 @@ const Avatar = (() => {
     return out;
   }
 
-  // clips: [{ frames, fps }]   opts: { speed, onWord(i), onDone() }
   async function play(clips, opts) {
     const o = opts || {}, speed = o.speed || 1, my = ++token;
     playing = true;
