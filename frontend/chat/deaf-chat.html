@@ -4,6 +4,12 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>محادثة | جسر التواصل</title>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
 <meta name="theme-color" content="#3BA5C6">
 <link rel="manifest" href="/manifest.json">
 <link rel="apple-touch-icon" href="/icons/icon-192.png">
@@ -16,15 +22,9 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;800;900&display=swap" rel="stylesheet">
-<script type="importmap">
-{ "imports": {
-  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
-  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
-} }
-</script>
 <link rel="stylesheet" href="/chat/chat-theme.css?v=4">
 <link rel="stylesheet" href="/chat/room.css?v=4">
-<link rel="stylesheet" href="/chat/deaf-chat.css?v=6">
+<link rel="stylesheet" href="/chat/deaf-chat.css?v=7">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -79,6 +79,8 @@
       <button class="tool-btn" id="zoomIn" type="button" title="تكبير الأفاتار" aria-label="تكبير الأفاتار"><svg class="i"><use href="#i-zplus"/></svg></button>
       <button class="tool-btn" id="zoomOut" type="button" title="تصغير الأفاتار" aria-label="تصغير الأفاتار"><svg class="i"><use href="#i-zminus"/></svg></button>
     </div>
+
+    <div class="avatar-picker" id="avatarPicker" role="group" aria-label="اختيار الشخصية"></div>
 
     <div class="stage-tools" id="stageTools">
       <button class="tool-btn" id="replayBtn" type="button" title="إعادة الإشارة" aria-label="إعادة الإشارة" disabled><svg class="i"><use href="#i-replay"/></svg></button>
@@ -136,10 +138,10 @@
 <script src="/chat/config.js"></script>
 <script src="/chat/session.js"></script>
 <script src="/chat/store.js?v=4"></script>
-<script src="/chat/sign/sign-config.js?v=8"></script>
-<script src="/chat/sign/sign-db.js?v=8"></script>
-<script src="/chat/sign/avatar.js?v=8"></script>
-<script src="/chat/sign/sign-recognizer.js?v=8"></script>
-<script src="/chat/deaf-chat.js?v=6"></script>
+<script src="/chat/sign/sign-config.js?v=9"></script>
+<script src="/chat/sign/sign-db.js?v=5"></script>
+<script src="/chat/sign/avatar.js?v=15"></script>
+<script src="/chat/sign/sign-recognizer.js?v=5"></script>
+<script src="/chat/deaf-chat.js?v=8"></script>
 </body>
 </html>

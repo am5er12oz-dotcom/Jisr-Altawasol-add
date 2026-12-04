@@ -7,9 +7,48 @@ const router = require("express").Router();
 const Sign = require("../models/Sign");
 
 const HAND_UNIT = 0.26;      // طول الكف (الرسغ -> المفصل الأوسط) بوحدة عرض الكتفين
-const MAX_PLAY_MS = 4000;    // أطول مدة تشغيل للأفاتار لإشارة واحدة
+const MAX_PLAY_MS = 2600;    // أطول مدة تشغيل للأفاتار لإشارة واحدة
+const MAX_STEP_MS = 260;     // أقصى زمن للانتقال بين فريمين (عشان الإشارات قليلة الفريمات زي صباح الخير وعامل إية ما تبقاش بطيئة)
 
 const r3 = (n) => Math.round(n * 1000) / 1000;
+
+// كشف اتجاه ثني الصوابع من h.p للتأكد هل الإيد فعلاً يمين (+1) ولا شمال (-1)
+function curlChirality(p) {
+  const vx = (a, b) => [p[b][0] - p[a][0], -(p[b][1] - p[a][1]), -(p[b][2] - p[a][2])];
+  const v5 = vx(0, 5), v17 = vx(0, 17);
+  const ex = v5[1] * v17[2] - v5[2] * v17[1];
+  const ey = v5[2] * v17[0] - v5[0] * v17[2];
+  const ez = v5[0] * v17[1] - v5[1] * v17[0];
+  const el = Math.hypot(ex, ey, ez);
+  if (el < 1e-6) return 0;
+  const nx = ex / el, ny = ey / el, nz = ez / el;
+  let score = 0;
+  for (const st of [5, 9, 13, 17]) {
+    const u1 = vx(st, st + 1), u2 = vx(st + 1, st + 2);
+    const l1 = Math.hypot(u1[0], u1[1], u1[2]), l2 = Math.hypot(u2[0], u2[1], u2[2]);
+    if (l1 < 1e-6 || l2 < 1e-6) continue;
+    const a0 = u1[0] / l1, a1 = u1[1] / l1, a2 = u1[2] / l1;
+    const b0 = u2[0] / l2, b1 = u2[1] / l2, b2 = u2[2] / l2;
+    const d = a0 * b0 + a1 * b1 + a2 * b2;
+    if (d < 0.85) {
+      const px = b0 - d * a0, py = b1 - d * a1, pz = b2 - d * a2;
+      score += px * nx + py * ny + pz * nz;
+    }
+  }
+  return score;
+}
+
+// تصحيح تسمية الإيد لو ميديا بايب غلط في فريم واحد (مثلاً سمّى الشمال Right)
+function resolveHandKey(h, singleHand) {
+  let key = String(h.label || "").toLowerCase().indexOf("left") >= 0 ? "l" : "r";
+  if (singleHand && Array.isArray(h.rel) && h.rel[0]) {
+    const rx = h.rel[0][0];
+    const ch = curlChirality(h.p); // موجب = إيد يمين ، سالب = إيد شمال
+    if (key === "r" && rx > 1.0 && ch <= 0.15) key = "l";
+    else if (key === "l" && rx < -1.0 && ch >= -0.15) key = "r";
+  }
+  return key;
+}
 
 // عيّنة من الملف  ->  { fps, frames: [{ l, r }] }
 // كل نقطة بتبقى بالنسبة للكتفين (الكتف الأيسر والأيمن على بُعد 1)، والمحور y لتحت
@@ -19,13 +58,18 @@ function convertSample(sm) {
     const out = { l: null, r: null };
     const hands = Array.isArray(f && f.hands) ? f.hands : [];
     const pose = Array.isArray(f && f.pose) ? f.pose : [];
+    const singleHand = hands.length === 1;
     hands.forEach((h) => {
       if (!h || !Array.isArray(h.p) || h.p.length !== 21) return;
-      let key = String(h.label || "").toLowerCase().indexOf("left") >= 0 ? "l" : "r";
+      let key = resolveHandKey(h, singleHand);
       if (out[key]) key = key === "l" ? "r" : "l";
       const w = pose[key === "r" ? 6 : 5];
       if (!w) return;
-      out[key] = h.p.map((q) => [r3(w[0] + q[0] * HAND_UNIT), r3(w[1] + q[1] * HAND_UNIT), r3(q[2] * HAND_UNIT)]);
+      // توحيد مقياس الكف في 3D (بدل 2D بس) عشان الفريمات المايلة للكاميرا ما تكبّرش الـ Z وقت الـ lerp
+      const p0 = h.p[0], p9 = h.p[9];
+      const s3d = Math.hypot(p9[0] - p0[0], p9[1] - p0[1], p9[2] - p0[2]);
+      const sc = HAND_UNIT / (s3d > 0.2 ? s3d : 1);
+      out[key] = h.p.map((q) => [r3(w[0] + (q[0] - p0[0]) * sc), r3(w[1] + (q[1] - p0[1]) * sc), r3((q[2] - p0[2]) * sc)]);
     });
     return out;
   });
@@ -43,7 +87,9 @@ function convertSample(sm) {
       last = i;
     }
   });
-  const dur = Math.min(Number(sm && sm.duration) || 0, MAX_PLAY_MS) || (frames.length / 30) * 1000;
+  const maxDur = Math.min(MAX_PLAY_MS, Math.max(950, Math.max(1, frames.length - 1) * MAX_STEP_MS));
+  const rawDur = Number(sm && sm.duration) || (frames.length / 10) * 1000;
+  const dur = Math.max(600, Math.min(rawDur, maxDur));
   const fps = frames.length > 1 ? Math.max(1, ((frames.length - 1) / dur) * 1000) : 30;
   return { fps: Math.round(fps * 100) / 100, frames };
 }

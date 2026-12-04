@@ -124,11 +124,19 @@
 .zoom-tools { position: absolute; top: 52px; inset-inline-start: 10px; z-index: 3; display: flex; flex-direction: column; gap: 8px; }
 .zoom-tools .tool-btn { width: 38px; height: 38px; padding: 0; }
 .zoom-tools .tool-btn .i { width: 18px; height: 18px; }
-.stage.recording .zoom-tools { display: none; }
+.stage.recording .zoom-tools, .stage.recording .avatar-picker { display: none; }
+
+/* ----- اختيار الشخصية ----- */
+.avatar-picker { position: absolute; top: 52px; inset-inline-end: 10px; z-index: 3; display: flex; flex-direction: column; gap: 6px; }
+.avatar-picker button {
+  padding: 5px 11px; border-radius: 999px; border: 1.5px solid var(--line); background: var(--card);
+  box-shadow: 0 3px 0 var(--edge); font-weight: 800; font-size: 12.5px; color: var(--ink); white-space: nowrap;
+}
+.avatar-picker button[aria-pressed="true"] {
+  background: linear-gradient(135deg, var(--mine-a), var(--mine-b)); border-color: transparent; color: #fff; box-shadow: 0 3px 0 var(--mine-edge);
+}
+.avatar-picker button:disabled { opacity: .6; }
 .avatar-msg {
   position: absolute; bottom: 62px; inset-inline: 12px; text-align: center; z-index: 2;
   font-size: 13px; font-weight: 800; color: var(--ink-soft);
 }
-
-/* الكاميرا من غير نقط: الإحداثيات بتتاخد في الخلفية */
-#camOverlay { display: none !important; }

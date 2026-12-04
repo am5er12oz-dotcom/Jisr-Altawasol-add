@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>قاموس لغة الإشارة 3D | جسر التواصل</title>
+  <script type="importmap">
+  { "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  } }
+  </script>
+  <script src="/shared/theme.js"></script>
+  <meta name="theme-color" content="#3BA5C6">
+  <link rel="manifest" href="/manifest.json">
+  <link rel="apple-touch-icon" href="/icons/icon-192.png">
+  <link rel="icon" href="/icons/icon-192.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;800;900&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/dictionary/dictionary.css?v=5">
+</head>
+<body>
+
+  <div class="app-viewport">
+
+    <!-- 1. TOP APP BAR WITH FIXED RED SOS BUTTON -->
+    <header class="jesr-topbar" role="banner">
+      <a href="/index.html" class="brand-group" title="العودة للصفحة الرئيسية">
+        <div class="brand-logo-wrap">
+          <img src="/images/logo-light.webp" alt="شعار جسر التواصل" class="jesr-logo-img logo-light">
+          <img src="/images/logo-dark.webp" alt="شعار جسر التواصل" class="jesr-logo-img logo-dark">
+        </div>
+        <div class="brand-text-col">
+          <span class="brand-title-badge">قاموس لغة الإشارة ثلاثي الأبعاد 3D ✨</span>
+          <span class="brand-slogan">تواصل يومي أسهل للصم ومتعلمي لغة الإشارة</span>
+        </div>
+      </a>
+
+      <div class="topbar-actions">
+        <button id="topSosBtn" class="sos-fixed-btn" type="button" title="فتح وضع الطوارئ السريع SOS">
+          <span>🚨</span>
+          <span>طوارئ SOS</span>
+        </button>
+        <a href="/index.html" class="nav-home-btn" title="الرئيسية">
+          <span>الرئيسية</span>
+          <span>🏠</span>
+        </a>
+        <button id="themeToggleBtn" class="icon-only-btn" type="button" aria-label="تبديل المظهر">🌙</button>
+      </div>
+    </header>
+
+    <!-- ========================================================================
+         VIEW 1: القاموس (REAL SIGNS + DUAL 3D AVATARS + 360° ROTATION)
+         ======================================================================== -->
+    <section id="view-dictionary" class="app-tab-view active-view" aria-label="القاموس">
+
+      <div class="dict-controls-card">
+        <div class="search-row">
+          <div class="search-box-wrapper">
+            <span class="search-icon-btn">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                <circle cx="11" cy="11" r="8"></circle>
+                <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+              </svg>
+            </span>
+            <input type="text" id="searchInput" class="search-input" placeholder="ابحث عن أي إشارة...">
+            <button id="clearSearchBtn" class="search-clear-btn" type="button" aria-label="مسح">✕</button>
+          </div>
+
+          <select id="alphabetSelect" class="alphabet-select" aria-label="ترتيب أبجدي">
+            <option value="">ترتيب أبجدي...</option>
+          </select>
+
+          <button id="handFilterToggleBtn" class="hand-filter-btn" type="button">
+            <span>🖐️</span>
+            <span>بحث بشكل اليد</span>
+          </button>
+        </div>
+
+        <!-- Visual Handshape & Location Filter -->
+        <div id="visualFilterDrawer" class="visual-filter-drawer">
+          <div class="vfilter-row">
+            <span class="vfilter-label">🖐️ شكل اليد:</span>
+            <button class="vfilter-chip active" type="button" data-filter-type="handshape" data-value="all">الكل</button>
+            <button class="vfilter-chip" type="button" data-filter-type="handshape" data-value="open">✋ كف مفتوحة</button>
+            <button class="vfilter-chip" type="button" data-filter-type="handshape" data-value="fingers">☝️ سبابة / أصابع</button>
+            <button class="vfilter-chip" type="button" data-filter-type="handshape" data-value="fist">✊ قبضة / إمساك</button>
+          </div>
+          <div class="vfilter-row">
+            <span class="vfilter-label">📍 مكان الإشارة:</span>
+            <button class="vfilter-chip active" type="button" data-filter-type="location" data-value="all">الكل</button>
+            <button class="vfilter-chip" type="button" data-filter-type="location" data-value="head">😀 الوجه / الرأس</button>
+            <button class="vfilter-chip" type="button" data-filter-type="location" data-value="chest">🫁 الصدر / الجسم</button>
+            <button class="vfilter-chip" type="button" data-filter-type="location" data-value="hands">🤲 أمام اليدين</button>
+          </div>
+        </div>
+
+        <!-- Dynamic Categories -->
+        <nav class="category-slider" id="categorySlider" aria-label="التصنيفات"></nav>
+      </div>
+
+      <div class="dict-workspace-grid">
+
+        <!-- 3D AVATAR STUDIO WITH BOTH CHARACTERS + 360° ROTATION & 0.5x SPEED -->
+        <div class="sign-studio-card" id="studioSection">
+          <button id="mobileCloseStudioBtn" class="mobile-close-studio-btn" type="button">
+            <span>⬅️ العودة إلى قائمة الكلمات</span>
+            <span>✕</span>
+          </button>
+
+          <div class="studio-header-row">
+            <h1 class="studio-word-heading" id="studioWordTitle">جاري التحميل...</h1>
+            <div class="studio-badges">
+              <span class="badge-pill" id="studioCatBadge">🌐 القاموس</span>
+              <span class="badge-pill" id="studioHandBadge">🖐️ إشارة 3D</span>
+            </div>
+          </div>
+
+          <!-- Dual Character Picker (شاب / بنت) -->
+          <div class="avatar-picker-bar">
+            <span class="avatar-picker-label">👤 اختر الشخصية 3D:</span>
+            <div class="avatar-picker-btns js-char-picker"></div>
+          </div>
+
+          <!-- Real 3D WebGL Stage -->
+          <div class="studio-media-stage" id="mediaStage">
+            <div class="stage-mode-pill">
+              <span class="status-dot-live"></span>
+              <span id="stageModeLabel">أداء ثلاثي الأبعاد 360°</span>
+            </div>
+            <div class="stage-angle-pill" id="stageAngleBadge">زاوية: 0° (أمام)</div>
+
+            <div class="avatar-stage-host" id="avatarStageDict" title="اسحب يميناً أو يساراً لتدوير الأفاتار 360 درجة"></div>
+
+            <div class="stage-zoom-stack">
+              <button class="stage-mini-btn" id="zoomInBtn" type="button" title="تكبير">+</button>
+              <button class="stage-mini-btn" id="zoomOutBtn" type="button" title="تصغير">−</button>
+            </div>
+
+            <button class="stage-replay-fab" id="playSignBtn" type="button" aria-label="تشغيل الإشارة">
+              <span id="playSignIcon">▶️</span>
+              <span id="playSignLabel">تشغيل الإشارة</span>
+            </button>
+          </div>
+
+          <!-- True 360° Interactive Rotation Control -->
+          <div class="avatar-360-bar">
+            <div class="avatar-360-top">
+              <span>🔄 تدوير 360° (اسحب على الأفاتار):</span>
+              <div class="angle-quick-btns">
+                <button class="angle-preset-btn" type="button" data-angle="-55">جنب يمين</button>
+                <button class="angle-preset-btn active" type="button" data-angle="0">أمام 0°</button>
+                <button class="angle-preset-btn" type="button" data-angle="55">جنب يسار</button>
+                <button class="angle-preset-btn" type="button" data-angle="180">خلف</button>
+              </div>
+            </div>
+            <input type="range" id="avatarAngleSlider" class="rotation-slider" min="-180" max="180" value="0" aria-label="تدوير زاوية الأفاتار">
+          </div>
+
+          <!-- Speed (0.5x) + Loop + Add to Sentence Translator -->
+          <div class="studio-action-row">
+            <button class="studio-tool-btn" id="speedToggleBtn" type="button">
+              <span>🐢</span>
+              <span id="speedLabel">بطيء 0.5x</span>
+            </button>
+            <button class="studio-tool-btn" id="loopToggleBtn" type="button">
+              <span>🔁</span>
+              <span>تكرار</span>
+            </button>
+            <button class="studio-tool-btn" id="addCurrentToSentenceBtn" type="button">
+              <span>➕</span>
+              <span>أضف للجملة</span>
+            </button>
+          </div>
+
+          <!-- Next / Prev -->
+          <div class="studio-controls-row">
+            <button class="nav-step-btn btn-primary" id="nextWordBtn" type="button">التالية ⬅️</button>
+            <button class="nav-step-btn" id="prevWordBtn" type="button">➡️ السابقة</button>
+          </div>
+
+          <div class="sign-performance-box">
+            <strong style="font-size:0.82rem; color:var(--jesr-cyan-dark);">💡 طريقة أداء الإشارة:</strong>
+            <p class="guide-text" id="studioSignDesc">اختر إشارة من القائمة لعرض حركتها ثلاثية الأبعاد</p>
+          </div>
+        </div>
+
+        <!-- WORD CARDS GRID -->
+        <div class="words-explorer-section">
+          <div class="explorer-header-bar">
+            <strong id="wordsCounterBadge" style="font-size:0.95rem;">الإشارات المتاحة (...)</strong>
+            <span id="signsSourceBadge" style="font-size:0.8rem; color:var(--text-muted);">اضغط على أي كارت لتشغيل الأفاتار 3D</span>
+          </div>
+          <div class="words-grid" id="wordsGridContainer"></div>
+        </div>
+
+      </div>
+    </section>
+
+    <!-- ========================================================================
+         VIEW 2: كوّن جملة (CONNECTED 3D AVATAR SENTENCE + VOICE TTS)
+         ======================================================================== -->
+    <section id="view-sentence" class="app-tab-view" aria-label="مترجم الجُمل الفوري">
+      <div class="sentence-translator-layout">
+
+        <!-- Left: Connected 3D Avatar + Voice Output -->
+        <div class="translator-stage-card">
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+            <h2 style="font-size:1.25rem; font-weight:900;">🧩 المترجم الفوري للجُمل 3D</h2>
+            <span class="badge-pill" id="sentenceStepIndicator">جاهز للدمج</span>
+          </div>
+
+          <div class="avatar-picker-bar">
+            <span class="avatar-picker-label">👤 الشخصية:</span>
+            <div class="avatar-picker-btns js-char-picker"></div>
+          </div>
+
+          <div class="translator-avatar-box">
+            <div class="avatar-stage-host" id="avatarStageSentence"></div>
+            <div class="translator-live-caption" id="sentenceLiveCaption">اختر الإشارات بالترتيب لدمجها وتشغيلها بالأفاتار</div>
+          </div>
+
+          <!-- Selected Words Strip -->
+          <div class="sentence-strip-box" id="sentenceStripBox"></div>
+
+          <!-- Connected Natural Arabic Sentence -->
+          <div class="sentence-natural-output" id="sentenceNaturalOutput">
+            اضغط على الكروت لتكوين جملة متصلة...
+          </div>
+
+          <!-- Action Buttons: Play Connected 3D Avatar + Clear + Download Video + Speak Voice -->
+          <div class="translator-action-btns">
+            <button id="playConnectedSentenceBtn" class="nav-step-btn btn-primary" type="button">
+              <span>▶️</span>
+              <span>تشغيل الجملة بالأفاتار</span>
+            </button>
+            <button id="clearSentenceBuilderBtn" class="nav-step-btn" type="button">
+              <span>🗑️</span>
+              <span>مسح الجملة</span>
+            </button>
+            <button id="downloadSentenceVideoBtn" class="download-video-btn" type="button">
+              <span>⬇️</span>
+              <span>تنزيل فيديو للجملة</span>
+            </button>
+            <button id="speakSentenceVoiceBtn" class="tts-speak-btn" type="button" title="ينطق الجملة بصوت عالٍ ويعرضها للشخص الذي أمامك بالنيابة عنك">
+              <span class="tts-btn-main"><span>🗣️</span><span>تكلّم بالنيابة عني</span></span>
+              <span class="tts-btn-sub">للشخص اللي قدامك (صوت + شاشة واضحة)</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Right: Tap Cards to Build Sentence Rapidly -->
+        <div class="words-explorer-section">
+          <div class="explorer-header-bar">
+            <strong style="font-size:0.95rem;">اضغط على الكروت بالترتيب لتكوين جملتك:</strong>
+            <span style="font-size:0.8rem; color:var(--jesr-blue); font-weight:800;">ضغطة واحدة للإضافة ➕</span>
+          </div>
+          <div class="words-grid" id="sentencePickerGrid"></div>
+        </div>
+
+      </div>
+    </section>
+
+    <!-- ========================================================================
+         VIEW 3: المدرب الذكي بالكاميرا (3D AVATAR + WEBCAM IMITATION)
+         ======================================================================== -->
+    <section id="view-coach" class="app-tab-view" aria-label="المدرب الذكي بالكاميرا">
+      <div class="sentence-translator-layout">
+
+        <!-- Left: Live 3D Avatar + Camera Split View -->
+        <div class="translator-stage-card">
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+            <h2 style="font-size:1.2rem; font-weight:900;">📷 التدريب بالكاميرا</h2>
+            <select id="coachWordSelect" class="alphabet-select" style="height:38px; min-width:145px;"></select>
+          </div>
+
+          <div class="avatar-picker-bar">
+            <span class="avatar-picker-label">👤 الشخصية:</span>
+            <div class="avatar-picker-btns js-char-picker"></div>
+          </div>
+
+          <div class="camera-split-stage">
+            <div class="camera-box-pane">
+              <div class="avatar-stage-host" id="avatarStageCoach"></div>
+              <span class="dual-pane-tag">✋ الأفاتار 3D</span>
+            </div>
+            <div class="camera-box-pane cam-pane">
+              <video id="coachWebcamVideo" autoplay playsinline muted></video>
+              <div id="coachCamPlaceholder" style="position:absolute; inset:0; display:flex; align-items:center; justify-content:center; color:#cbd5e1; font-size:0.84rem; font-weight:700; text-align:center; padding:16px; background:rgba(2,6,23,0.85);">
+                اضغط "تشغيل الكاميرا" بالأسفل لتقليد حركة الأفاتار أمامك
+              </div>
+              <span class="dual-pane-tag">🤳 كاميرتك</span>
+            </div>
+          </div>
+
+          <div class="sign-performance-box">
+            <strong style="font-size:0.82rem; color:var(--jesr-cyan-dark);">💡 خطوة الأداء المطلوب تقليدها:</strong>
+            <p class="guide-text" id="coachSignStepDesc"></p>
+          </div>
+
+          <div class="ai-feedback-banner" id="aiCoachFeedbackBanner">
+            <span>🤖</span>
+            <span id="aiCoachFeedbackText">اختر إشارة وشاهد الأفاتار ثم شغّل الكاميرا للتقليد المباشر</span>
+          </div>
+
+          <div class="studio-controls-row">
+            <button id="startCoachCamBtn" class="nav-step-btn btn-primary" type="button">📷 تشغيل الكاميرا</button>
+            <button id="replayCoachSignBtn" class="nav-step-btn" type="button">🔁 إعادة حركة الأفاتار</button>
+          </div>
+        </div>
+
+        <!-- Right: Quick Word Cards to Select Sign for Camera Practice -->
+        <div class="words-explorer-section">
+          <div class="explorer-header-bar">
+            <strong style="font-size:0.95rem;">اختر الإشارة التي تريد التدرب عليها بالكاميرا:</strong>
+            <span style="font-size:0.8rem; color:var(--jesr-blue); font-weight:800;">تقليد مباشر 🤳</span>
+          </div>
+          <div class="words-grid" id="coachWordsPickerGrid"></div>
+        </div>
+
+      </div>
+    </section>
+
+    <!-- ========================================================================
+         VIEW 4: وضع الطوارئ السريع (SOS EMERGENCY CARDS + LOUD VOICE)
+         ======================================================================== -->
+    <section id="view-sos" class="app-tab-view" aria-label="وضع الطوارئ السريع SOS">
+      <div class="sos-screen-card">
+        <div class="sos-header-banner">
+          <div>
+            <h2 style="font-size:1.45rem; font-weight:900;">🚨 وضع الطوارئ السريع (SOS)</h2>
+            <p style="font-size:0.9rem; opacity:0.95;">اضغط على أي كارت لتكبير الرسالة بملء الشاشة ونطقها بصوت عالٍ فوراً</p>
+          </div>
+          <span style="font-size:2rem;">🔊</span>
+        </div>
+
+        <div class="sos-cards-grid" id="sosCardsGrid"></div>
+      </div>
+    </section>
+
+  </div>
+
+  <!-- SPEAK ON MY BEHALF MODAL (FOR SHOWING & SPEAKING TO THE PERSON IN FRONT OF YOU) -->
+  <div id="speakForMeModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="بطاقة التحدث بالنيابة عنك">
+    <div class="speak-card-modal">
+      <span class="speak-card-badge">🧏‍♂️ وجّه الشاشة للشخص أمامك — يتحدث بالنيابة عنك</span>
+      <div class="speak-wave-indicator" id="speakWaveIndicator" aria-hidden="true">
+        <span></span><span></span><span></span><span></span><span></span>
+      </div>
+      <div class="speak-wave-status" id="speakWaveStatus">🔊 جاري النطق الصوتي الآن...</div>
+      <h2 class="speak-card-giant-text" id="speakCardGiantText"></h2>
+      <p class="speak-card-note">رسالة مترجمة من لغة الإشارة عبر «جسر التواصل»</p>
+      <div class="speak-card-actions">
+        <button id="repeatSpeakForMeBtn" class="nav-step-btn btn-primary" type="button" style="padding:11px 22px;">
+          <span>🔊</span>
+          <span>إعادة النطق</span>
+        </button>
+        <button id="copySpeakForMeBtn" class="nav-step-btn" type="button" style="padding:11px 20px;">
+          <span>📋</span>
+          <span>نسخ النص</span>
+        </button>
+        <button id="closeSpeakForMeBtn" class="nav-step-btn" type="button" style="padding:11px 20px;">
+          <span>إغلاق ✕</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- FULLSCREEN SOS ALERT MODAL (GIANT TEXT + VOICE REPEAT) -->
+  <div id="sosAlertModal" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="sos-fullscreen-alert">
+      <div id="sosAlertIcon" style="font-size:4.2rem;">🚑</div>
+      <h2 class="sos-alert-giant-text" id="sosAlertTitle">أحتاج إسعاف فوراً</h2>
+      <p class="sos-alert-desc" id="sosAlertSpeech">حالة طوارئ! أنا أصم وأحتاج إلى سيارة إسعاف فوراً!</p>
+      <div style="display:flex; gap:12px; width:100%; justify-content:center; flex-wrap:wrap; margin-top:8px;">
+        <button id="repeatSosVoiceBtn" class="sos-fixed-btn" type="button" style="font-size:1.05rem; padding:12px 24px;">
+          <span>🔊</span>
+          <span>إعادة النطق بصوت عالٍ</span>
+        </button>
+        <button id="closeSosModalBtn" class="nav-step-btn" type="button" style="padding:12px 24px; font-size:1rem;">
+          <span>إغلاق ✕</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 4-ICON BOTTOM NAVIGATION BAR -->
+  <nav class="app-bottom-nav" aria-label="التنقل الرئيسي للتطبيق">
+    <button class="bottom-nav-item active" type="button" data-tab="dictionary">
+      <span class="nav-icon">📖</span>
+      <span>القاموس</span>
+    </button>
+    <button class="bottom-nav-item" type="button" data-tab="sentence">
+      <span class="nav-icon">🧩</span>
+      <span>كوّن جملة</span>
+    </button>
+    <button class="bottom-nav-item" type="button" data-tab="coach">
+      <span class="nav-icon">📷</span>
+      <span>تدريب بالكاميرا</span>
+    </button>
+    <button class="bottom-nav-item sos-tab" type="button" data-tab="sos">
+      <span class="nav-icon">🚨</span>
+      <span>طوارئ</span>
+    </button>
+  </nav>
+
+  <script src="/chat/sign/sign-config.js?v=9"></script>
+  <script src="/chat/sign/avatar.js?v=15"></script>
+  <script src="/dictionary/dictionary.js?v=7"></script>
+</body>
+</html>

@@ -1,6 +1,7 @@
-const CACHE = "jisr-v15";
+const CACHE = "jisr-v26";
 const FILES = [
   "/login.html", "/register.html", "/index.html", "/chats.html", "/chat.html", "/deaf-chat.html", "/contact.html",
+  "/dictionary.html", "/dictionary/dictionary.css", "/dictionary/dictionary.js",
   "/shared/theme.js", "/shared/auth.css", "/icons/icon-192.png"
 ];
 
@@ -34,8 +35,10 @@ self.addEventListener("fetch", (e) => {
   e.respondWith(
     fetch(e.request)
       .then((res) => {
-        const copy = res.clone();
-        caches.open(CACHE).then((c) => c.put(e.request, copy));
+        if (res.ok && res.status === 200) {
+          const copy = res.clone();
+          caches.open(CACHE).then((c) => c.put(e.request, copy));
+        }
         return res;
       })
       .catch(() => caches.match(e.request))

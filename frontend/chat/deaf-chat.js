@@ -56,6 +56,41 @@
   $("avatarBox").addEventListener("wheel", (e) => { e.preventDefault(); setZoom(zoom + (e.deltaY < 0 ? 0.1 : -0.1)); }, { passive: false });
   setZoom(zoom);
 
+  // ---------- اختيار الشخصية ----------
+  const pickerEl = $("avatarPicker");
+  if (pickerEl && Avatar.getModels) {
+    const models = Avatar.getModels();
+    let switching = false;
+    function renderPicker() {
+      pickerEl.innerHTML = "";
+      if (models.length < 2) { pickerEl.hidden = true; return; }
+      const cur = Avatar.getModel();
+      models.forEach((m) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.textContent = m.name;
+        b.disabled = switching;
+        b.setAttribute("aria-pressed", String(m.id === cur));
+        b.addEventListener("click", async () => {
+          if (switching || m.id === Avatar.getModel()) return;
+          switching = true;
+          renderPicker();
+          setCaption("جارٍ تغيير الشخصية…");
+          try {
+            await Avatar.setModel(m.id);
+            setCaption("");
+          } catch (e) {
+            setCaption("تعذّر تحميل الشخصية");
+          }
+          switching = false;
+          renderPicker();
+        });
+        pickerEl.appendChild(b);
+      });
+    }
+    renderPicker();
+  }
+
   // ---------- السرعة ----------
   let speed = SIGN_CONFIG.DEFAULT_SPEED;
   try { speed = parseFloat(localStorage.getItem("jisr.signSpeed")) || speed; } catch (e) {}
@@ -131,9 +166,10 @@
       });
       wrap.appendChild(t);
     }
-    if (m.sender !== ChatStore.ME && m.type === "text") {
+    if (m.type === "text") {
       const st = document.createElement("span");
       st.className = "state";
+      if (m.sender === ChatStore.ME) st.textContent = "🤟 اضغط/ي لعرض الإشارة";
       wrap.appendChild(st);
       wrap.tabIndex = 0;
       wrap.setAttribute("role", "button");

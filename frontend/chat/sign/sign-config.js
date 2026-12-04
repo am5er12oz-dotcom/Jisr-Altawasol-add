@@ -39,6 +39,10 @@ const SIGN_CONFIG = {
   // ===== الأفاتار ثلاثي الأبعاد =====
   AVATAR: {
     URL: "/avatar/avatar.glb",
+    MODELS: [
+      { id: "male", name: "شاب", url: "/avatar/avatar.glb" },
+      { id: "female", name: "بنت", url: "/avatar/avatar2.glb" },
+    ],
     THREE: "0.160.0",           // نسخة Three.js (بتتحمّل من النت)
     // ربط صورة الكاميرا بالمساحة اللي حوالين الأفاتار (بالمتر)
     ORIGIN: [0, 1.50, 0.12],    // النقطة اللي بتقابل الكتفين في الصورة

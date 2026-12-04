@@ -38,6 +38,7 @@ app.get("/chats.html", page("chat/chats.html"));     // قائمة المحاد�
 app.get("/chat.html", page("chat/chat.html"));       // شاشة المحادثة
 app.get("/contact.html", page("chat/contact.html")); // معلومات جهة الاتصال
 app.get("/deaf-chat.html", page("chat/deaf-chat.html")); // شات الأصم (أفاتار + إشارة)
+app.get("/dictionary.html", page("dictionary.html"));    // قاموس الإشارات التفاعلي 3D
 
 // الإشارات في قاعدة البيانات، فمنع تحميل أي ملف من فولدر json
 app.use("/json", (req, res) => res.status(404).end());
