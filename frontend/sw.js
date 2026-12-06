@@ -1,4 +1,4 @@
-const CACHE = "jisr-v26";
+const CACHE = "jisr-v27";
 const FILES = [
   "/login.html", "/register.html", "/index.html", "/chats.html", "/chat.html", "/deaf-chat.html", "/contact.html",
   "/dictionary.html", "/dictionary/dictionary.css", "/dictionary/dictionary.js",

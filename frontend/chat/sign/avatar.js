@@ -625,7 +625,9 @@ const Avatar = (() => {
     return a.map((p, i) => [p[0] + (b[i][0] - p[0]) * f, p[1] + (b[i][1] - p[1]) * f, p[2] + (b[i][2] - p[2]) * f]);
   }
   function frameAt(frames, pos) {
-    const i = Math.floor(pos), f = pos - i, a = frames[i], b = frames[Math.min(i + 1, frames.length - 1)];
+    const p = Math.max(0, Math.min(frames.length - 1, Number(pos) || 0));
+    const i = Math.floor(p), f = p - i;
+    const a = frames[i] || {}, b = frames[Math.min(i + 1, frames.length - 1)] || {};
     const out = {};
     ["l", "r"].forEach((k) => { out[k] = a[k] && b[k] ? lerpHand(a[k], b[k], f) : f < 0.5 ? a[k] : b[k]; });
     return out;
@@ -649,10 +651,11 @@ const Avatar = (() => {
       if (o.onWord) o.onWord(ci);
       const dur = Math.max(1, ((n - 1) / fps) * 1000 / speed);
       await new Promise((res) => {
-        const t0 = performance.now();
+        let t0 = null;
         const step = (now) => {
           if (my !== token) return res();
-          const t = Math.min(1, (now - t0) / dur);
+          if (t0 === null) t0 = now;
+          const t = Math.max(0, Math.min(1, (now - t0) / dur));
           applyFrameToModel(frameAt(clip.frames, t * (n - 1)));
           if (t < 1) requestAnimationFrame(step); else res();
         };
