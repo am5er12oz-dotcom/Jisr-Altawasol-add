@@ -176,6 +176,32 @@ function dtw(a, b, band) {
   return prev[m] / (n + m);
 }
 
+// المقارنة مش بتفرّق بين الإيد اليمين والشمال:
+// بنجرّب التسجيل زي ما هو، ومعكوس (لو الشخص بيشاور بالإيد التانية)،
+// وبتبديل التسمية (ميديا بايب ساعات بيسمّي اليمين Left والعكس)، وناخد الأقرب
+function swapLabels(frames) {
+  return frames.map((f) => ({
+    ...f,
+    hands: ((f && f.hands) || []).map((h) => ({ ...h, label: h.label === "Left" ? "Right" : h.label === "Right" ? "Left" : h.label })),
+  }));
+}
+// صورة المراية: نعكس المحور الأفقي، ونبدّل كتف/كوع/رسغ الشمال باليمين
+const flipX = (list) => (Array.isArray(list) ? list.map((p) => [-p[0], ...p.slice(1)]) : list);
+function mirror(frames) {
+  return frames.map((f) => {
+    const P = f && f.pose;
+    return {
+      ...f,
+      hands: ((f && f.hands) || []).map((h) => ({ ...h, p: flipX(h.p), rel: flipX(h.rel) })),
+      pose: P && P.length === 7 ? flipX([0, 2, 1, 4, 3, 6, 5].map((i) => P[i])) : P,
+    };
+  });
+}
+function variants(frames) {
+  const m = mirror(frames);
+  return [frames, swapLabels(frames), m, swapLabels(m)].map((v) => resample(v, 30));
+}
+
 // ---------- المسارات ----------
 router.get("/status", async (req, res) => {
   try {
@@ -199,11 +225,11 @@ router.post("/recognize", async (req, res) => {
     const frames = req.body && req.body.frames;
     if (!Array.isArray(frames) || frames.length < 2) return res.status(400).json({ error: "التسجيل قصير" });
     const st = await refresh();
-    const q = resample(frames, 30);
+    const qs = variants(frames);
     const scores = [];
     st.signs.forEach((sg) => {
       let best = 1e18;
-      sg.feats.forEach((f) => { const d = dtw(q, f, 8); if (d < best) best = d; });
+      sg.feats.forEach((f) => { const d = Math.min(...qs.map((q) => dtw(q, f, 8))); if (d < best) best = d; });
       if (best < 1e17) scores.push({ id: sg.id, meaning: sg.word, score: Math.round(best * 1000) / 1000 });
     });
     scores.sort((a, b) => a.score - b.score);
